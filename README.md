@@ -166,6 +166,4 @@ On a separate 8-question retrieval benchmark, `bge-large-en-v1.5` reached 100% T
 Ayush Mayekar, Aditi Gawari, Rutuja Kamale, Yash Lokare
 
 Guide: Prof. Pankaj Vanwari
-Ayush Mayekar, Aditi Gawari, Rutuja Kamale, Yash Lokare
 
-Guide: Prof. Pankaj Vanwari, Department of Computer Engineering, Vidyalankar Institute of Technology, Mumbai (2026-27)

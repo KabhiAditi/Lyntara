@@ -1,180 +1,112 @@
-# RBAC Security Layer Implementation Walkthrough
+# Lyntara: Intelligent Natural Language to SQL Engine
 
-The PostgreSQL Role-Based Access Control (RBAC) security layer has been implemented according to requirements.
+Ask questions about a PostgreSQL database in plain English. Lyntara finds the relevant tables, generates the SQL with a locally served model, and checks your database privileges before running it.
 
-## 1. Summary of Modified & Created Files
+## Features
 
-- **`server/services/rbac_service.py`** [NEW]: Core RBAC service containing AST parsing (`parse_sql_permissions`), PostgreSQL privilege verification (`validate_sql_security`), and audit logging.
-- **`server/services/db_service.py`** [MODIFY]: Integrated `validate_sql_security()` inside `execute_sql()` **before** opening cursor or executing `cur.execute(sql)`.
-- **`server/schemas.py`** [MODIFY]: Extended `ExecuteResponse` with `permission_denied` and `denied_details` fields.
-- **`server/main.py`** [MODIFY]: Updated `POST /api/execute` endpoint handler to return structured permission denied details.
-- **`server/tests/test_rbac_service.py`** [NEW]: Comprehensive test suite covering 16 security check scenarios.
+- **Semantic schema retrieval:** table metadata is embedded with `BAAI/bge-large-en-v1.5` and searched in Qdrant.
+- **Follow-up questions:** multi-turn questions are detected and rewritten into standalone ones.
+- **Local SQL generation:** a QLoRA fine-tuned Qwen3-1.7B model served through Ollama (Q4_K_M).
+- **Role-Based Access Control:** every statement is parsed with `sqlglot` and checked against PostgreSQL privileges. Unparseable SQL is denied.
+- **Review before execution:** you see the SQL before you run it.
 
----
+## How it works
 
-## 2. Architectural Changes & Data Flow
-
-### Sequence of Operations
-1. **Request Reception**: Client calls `POST /api/execute` with PostgreSQL credentials and SQL query.
-2. **Database Connection**: `execute_sql()` connects to PostgreSQL using the user's authentic credentials (`_connect_postgres`).
-3. **Pre-Execution RBAC Validation (`validate_sql_security`)**:
-   - **AST Parsing (`sqlglot`)**: The SQL string is parsed to extract the operation (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `TRUNCATE`), target tables, CTEs, subqueries, and read tables.
-   - **Database Privilege Check**: Checks `has_database_privilege(username, dbname, 'CONNECT')`.
-   - **Schema Privilege Check**: Checks `has_schema_privilege(username, schema, 'USAGE')` (and `'CREATE'` for schema DDL).
-   - **Table Privilege Check**: Checks `has_table_privilege(username, f'"{schema}"."{table}"', privilege)` (or table ownership check via `to_regclass` and `pg_has_role` for `ALTER`/`DROP`).
-4. **Execution Decision**:
-   - **If Denied**: `cur.execute(sql)` is **NEVER** called. Audit log logs `RBAC DENY`, and `execute_sql()` returns `(columns=[], rows=[], error=message, permission_denied=True, denied_details={...})`.
-   - **If Allowed**: `cur.execute(sql)` runs normally, transaction commits, and results are returned.
-
----
-
-## 3. Test Verification Results
-
-All 16 unit tests passed successfully:
-
-```text
-Ran 16 tests in 0.017s
-
-OK
-```
-
-### Test Coverage Breakdown
-- `SELECT` allowed & denied checks
-- `INSERT` denied checks
-- `UPDATE` denied checks
-- `DELETE` denied checks
-- `CREATE` denied checks
-- `ALTER` denied checks
-- `DROP` denied checks
-- `TRUNCATE` denied checks
-- Multi-table JOINs & CTE handling
-- Quoted identifiers & schema-qualified table names
-- Fail-closed behavior on SQL parsing failure
-
----
-
-## 4. Confirmation of Pre-Execution RBAC Checking
-
-The RBAC validation check is invoked inside `execute_sql()` in `server/services/db_service.py` **prior** to initializing `cur.execute(sql)`:
-
-```python
-# 1. RBAC validation BEFORE SQL execution
-rbac_result = validate_sql_security(conn, user, database, sql)
-
-# 2. Block execution if authorization check fails
-if not rbac_result.allowed:
-    ...
-    return [], [], rbac_result.message, True, denied_details
-
-# 3. Execute SQL query ONLY if RBAC check passes
-with conn.cursor() as cur:
-    cur.execute(sql)
-```
-
-No unauthorized query reaches PostgreSQL query execution.
+<img width="407" height="781" alt="image" src="https://github.com/user-attachments/assets/1eba596d-2acc-44cb-b283-4b0e6cd2c17d" />
 
 
+Before querying, the schema is indexed: extract, enrich with the Gemini API, embed, and store in Qdrant.
 
+## Tech stack
 
+| Layer | Technology |
+|---|---|
+| Backend | Python 3.10+, FastAPI, Uvicorn, psycopg2 |
+| Frontend | Vite, Vanilla JavaScript, Server-Sent Events |
+| Database | PostgreSQL |
+| Vector store | Qdrant |
+| Models | Qwen3-1.7B (Ollama), bge-large-en-v1.5 |
+| Query classifier | Rule layer + LinearSVC (scikit-learn) |
 
-
-
-
-HOW TO RUN
-
-Viewed README.md:1-4
-Viewed README.md:1-30
-Viewed config.py:1-69
-Viewed package.json:1-15
-
-Here are the detailed steps to run the complete NL2SQL project with the PostgreSQL RBAC security layer.
-
----
+## Getting started
 
 ### Prerequisites
 
-1. **Python 3.10+** installed.
-2. **PostgreSQL** running locally or remotely (e.g. port `5432`).
-3. **Qdrant** vector database running (e.g. port `6333` via Docker):
-   ```bash
-   docker run -p 6333:6333 qdrant/qdrant
-   ```
-4. **Node.js** (v18+) for running the Vite frontend interface.
+- Python 3.10 or higher
+- Node.js 18 or higher
+- PostgreSQL
+- Docker (for Qdrant)
+- [Ollama](https://ollama.com) with the SQL model `lyntara-sql-1.7b:step1150` available locally
+- Gemini and Groq API keys
 
----
+### 1. Clone the repository
 
-### Step 1: Environment Configuration
+```bash
+git clone https://github.com/<username>/<repository>.git
+cd <repository>
+```
 
-Create a `.env` file in the root of the repository (`NLSQL-research--main/.env`):
+### 2. Start Qdrant
+
+```bash
+docker run -p 6333:6333 qdrant/qdrant
+```
+
+### 3. Configure the environment
+
+Create a `.env` file in the repository root. Do not commit it.
 
 ```env
-# Gemini API Key (Required for LLM SQL generation & context enrichment)
-GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_API_KEY=your_gemini_key
+GROQ_API_KEY=your_groq_key
 
-# Enable Engine pipeline features
 ENABLE_CLASSIFIER=1
 ENABLE_SQL_GENERATION=1
 
-# Qdrant configuration
 QDRANT_HOST=localhost
 QDRANT_PORT=6333
 QDRANT_COLLECTION=table
 
-# Optional: PostgreSQL defaults
 PGHOST=localhost
 PGPORT=5432
-PGDATABASE=your_db_name
-PGUSER=your_postgres_user
-PGPASSWORD=your_postgres_password
+PGDATABASE=your_database
+PGUSER=your_user
+PGPASSWORD=your_password
+
+SCHEMA_MODE=embeddings
+SCHEMA_TOP_K=5
+
+OLLAMA_HOST=http://localhost:11434
+LLM_MODEL=lyntara-sql-1.7b:step1150
 ```
 
----
+Set `SCHEMA_MODE=full` to put every table in the prompt and skip Qdrant.
 
-### Step 2: Install Python Dependencies
+### 4. Run the backend
 
-From the repository root, set up your Python virtual environment and install the required dependencies:
+macOS / Linux:
 
-#### Windows (PowerShell):
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r server/requirements.txt
-```
-
-#### macOS / Linux:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r server/requirements.txt
-```
-
----
-
-### Step 3: Run the RBAC Unit Tests
-
-To verify that the RBAC security layer, AST parser, and PostgreSQL permission pre-checks are working properly:
-
-```bash
-python -m unittest server/tests/test_rbac_service.py
-```
-
----
-
-### Step 4: Start the FastAPI Backend Server
-
-Start the FastAPI backend server using `uvicorn`:
-
-```bash
 uvicorn server.main:app --reload --port 8000
 ```
 
-The API will start at `http://localhost:8000`. You can inspect interactive API documentation at `http://localhost:8000/docs`.
+Windows (PowerShell):
 
----
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r server/requirements.txt
+uvicorn server.main:app --reload --port 8000
+```
 
-### Step 5: Start the Frontend UI
+API docs: http://localhost:8000/docs
 
-In a new terminal window, navigate to the `frontend-app` directory and start the Vite development server:
+### 5. Run the frontend
+
+In a second terminal:
 
 ```bash
 cd frontend-app
@@ -182,22 +114,58 @@ npm install
 npm run dev
 ```
 
-The UI will be accessible in your web browser (typically at `http://localhost:5173`).
+Open http://localhost:5173.
 
----
+## Usage
 
-### How the Workflow Operates
+1. Connect with your PostgreSQL credentials.
+2. Run the indexing pipeline. Re-run it when the schema changes.
+3. Type a question.
+4. Review the generated SQL, then click **Execute**.
 
-1. **Database Indexing Pipeline**:
-   - In the Web UI (or via `POST /api/pipeline/run`), connect your database credentials.
-   - The server extracts table schemas, enriches them with Gemini metadata, and embeds them into Qdrant.
-2. **NL2SQL Query Generation**:
-   - Enter a natural language query in the chat input.
-   - The engine searches Qdrant for relevant tables and uses Gemini to generate PostgreSQL SQL.
-3. **Execution with RBAC Enforcement (`POST /api/execute`)**:
-   - Clicking **Execute** sends the SQL query along with your PostgreSQL user credentials.
-   - **`rbac_service` Intercepts the Query BEFORE Execution**:
-     - Parses statement operations (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `TRUNCATE`).
-     - Queries PostgreSQL system functions (`has_database_privilege`, `has_schema_privilege`, `has_table_privilege`).
-     - **If unauthorized**: Blocks `cur.execute()` and returns a structured `permission_denied` response detailing missing privileges.
-     - **If authorized**: Executes the SQL query and returns the results.
+## API endpoints
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/connect` | POST | Check Qdrant and database credentials |
+| `/api/schema` | GET | Get the indexed schema |
+| `/api/pipeline/run` | POST | Index the schema |
+| `/api/query` | POST | Generate SQL from a question |
+| `/api/execute` | POST | Run SQL after the RBAC check |
+
+## Tests
+
+```bash
+python -m unittest server/tests/test_rbac_service.py
+```
+
+The suite has 16 RBAC scenarios.
+
+## Evaluation
+
+Execution accuracy on 134 questions over the Chinook database, with dense retrieval:
+
+| Model | As generated | With offline dialect repair | Median latency |
+|---|---|---|---|
+| Qwen3-1.7B (step-1150) | 56.7% | 64.9% | 3.6 s |
+| Qwen3.5-9B (ckpt200) | 61.9% | 74.6% | 31.2 s |
+
+Latency was measured on an Apple M2 with 16 GB of memory. The dialect repair was applied to saved predictions and is not yet part of the live execution path.
+
+On a separate 8-question retrieval benchmark, `bge-large-en-v1.5` reached 100% Top-3 recall, against 87.5% for `all-MiniLM-L6-v2`.
+
+## Limitations
+
+- English questions and PostgreSQL only.
+- Generated SQL can be wrong, so review it before running.
+- The model was fine-tuned on SQLite-based data (Spider), which causes dialect errors such as double-quoted string literals.
+- RBAC enforces whatever PostgreSQL grants. Use least-privilege, read-only roles.
+- Multi-turn accuracy has not been measured end to end.
+
+## Team
+Ayush Mayekar, Aditi Gawari, Rutuja Kamale, Yash Lokare
+
+Guide: Prof. Pankaj Vanwari
+Ayush Mayekar, Aditi Gawari, Rutuja Kamale, Yash Lokare
+
+Guide: Prof. Pankaj Vanwari, Department of Computer Engineering, Vidyalankar Institute of Technology, Mumbai (2026-27)
